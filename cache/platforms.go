@@ -234,6 +234,25 @@ func (cm *Manager) RecordPlatformSyncFailure(platformID int) error {
 	return nil
 }
 
+// hasSyncedGames reports whether a platform's games have been fetched in full
+// before. The games refresh time covers the whole library, so an incremental
+// fetch for any other platform would skip the games added before that time.
+func (cm *Manager) hasSyncedGames(platformID int) bool {
+	cm.mu.RLock()
+	defer cm.mu.RUnlock()
+
+	var synced bool
+	err := cm.db.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1 FROM platform_sync_status
+			WHERE platform_id = ? AND last_successful_sync IS NOT NULL
+		) AND EXISTS (
+			SELECT 1 FROM games WHERE platform_id = ?
+		)
+	`, platformID, platformID).Scan(&synced)
+	return err == nil && synced
+}
+
 // GetPlatformsNeedingSync returns platforms that failed their last sync or have never been synced
 func (cm *Manager) GetPlatformsNeedingSync(allPlatforms []romm.Platform) []romm.Platform {
 	if cm == nil || !cm.initialized {

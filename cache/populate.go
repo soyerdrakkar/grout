@@ -46,23 +46,14 @@ func (cm *Manager) populateCache(platforms []romm.Platform, progress *atomic.Flo
 			logger.Debug("Using incremental cache update", "updated_after", updatedAfter)
 		}
 
-		// Fetch only updated platforms if we have a previous refresh time
-		if platformsRefresh, err := cm.GetLastRefreshTime(MetaKeyPlatformsRefreshedAt); err == nil {
-			updatedPlatforms, err := client.GetPlatforms(romm.GetPlatformsQuery{UpdatedAfter: platformsRefresh.Format(time.RFC3339)})
-			if err != nil {
-				logger.Error("Failed to fetch updated platforms", "error", err)
-			} else {
-				if len(updatedPlatforms) > 0 {
-					if err := cm.SavePlatforms(updatedPlatforms); err != nil {
-						logger.Error("Failed to save updated platforms", "error", err)
-					} else {
-						logger.Debug("Saved updated platforms", "count", len(updatedPlatforms))
-					}
-				}
-				cm.RecordRefreshTime(MetaKeyPlatformsRefreshedAt)
-			}
+		// Fetch every platform, not only the updated ones. RomM leaves a platform's
+		// updated_at alone when it gains or loses games, so filtering on it would
+		// keep a stale rom_count and hide a platform that was first seen empty.
+		if allPlatforms, err := client.GetPlatforms(); err != nil {
+			logger.Error("Failed to fetch platforms", "error", err)
+		} else if err := cm.SavePlatforms(allPlatforms); err != nil {
+			logger.Error("Failed to save platforms", "error", err)
 		} else {
-			// No previous platforms refresh time - record it now for future incremental syncs
 			cm.RecordRefreshTime(MetaKeyPlatformsRefreshedAt)
 		}
 	} else {
@@ -111,10 +102,15 @@ func (cm *Manager) populateCache(platforms []romm.Platform, progress *atomic.Flo
 	var firstErr error
 
 	for _, p := range platforms {
+		platformUpdatedAfter := updatedAfter
+		if !cm.hasSyncedGames(p.ID) {
+			platformUpdatedAfter = ""
+		}
+
 		count, err := cm.fetchPlatformGames(p, &fetchOpts{
 			client:       client,
 			onProgress:   updateProgress,
-			updatedAfter: updatedAfter,
+			updatedAfter: platformUpdatedAfter,
 		})
 
 		if err != nil {
@@ -422,7 +418,7 @@ func (cm *Manager) RefreshPlatformGamesWithProgress(platform romm.Platform, prog
 	}
 
 	var updatedAfter string
-	if lastRefresh, err := cm.GetLastRefreshTime(MetaKeyGamesRefreshedAt); err == nil {
+	if lastRefresh, err := cm.GetLastRefreshTime(MetaKeyGamesRefreshedAt); err == nil && cm.hasSyncedGames(platform.ID) {
 		updatedAfter = lastRefresh.Format(time.RFC3339)
 		gaba.GetLogger().Debug("Using incremental refresh", "updated_after", updatedAfter)
 	}
